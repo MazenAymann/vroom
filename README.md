@@ -98,6 +98,61 @@ The default configuration points to a local-network host:
 
 If you run the backend on another machine, port, or emulator alias, update those values before starting the app.
 
+## WebSocket (Realtime) Explained
+
+VROOM uses a WebSocket connection for realtime chat events (new messages, delivery/ack updates, status changes). The WebSocket client lives in `lib/ws/chat_ws_client.dart` and the message schema is in `lib/ws/ws_models.dart`.
+
+- **Endpoint**: `ws://192.168.1.190:8082/ws/chat` (change in `ChatWsClient` if needed)
+- **Auth**:
+  - On mobile/desktop, the client sends `Authorization: Bearer <token>` as a WebSocket header (token comes from `TokenStore`).
+  - On web, custom headers aren’t supported by browsers, so the current implementation effectively connects without auth headers (you’d typically switch to a query-param token for web).
+- **Message format**: JSON objects with a `type` field (strings like `CHAT`, `ACK`, `DELIVERY`, etc.).
+
+### Client → Server (`WsInboundMessage`)
+
+The app sends JSON like:
+
+```json
+{
+  "type": "CHAT",
+  "chatId": 123,
+  "messageClientId": "c_1710000000000",
+  "messageType": "TEXT",
+  "content": "Hello"
+}
+```
+
+Common outbound message `type`s:
+
+- **`CHAT`**: send a message (includes `chatId`, `messageClientId`, `content`)
+- **`READ_RECEIPT`**: mark a chat as read (sent right after messages load)
+- **`PING`** / **`PONG`**: keepalive
+
+### Server → Client (`WsOutboundMessage`)
+
+The server sends JSON that is parsed into `WsOutboundMessage`. Depending on `type`, fields may include:
+
+- **`chatId`**: which conversation the event belongs to
+- **`messageId`**: server-assigned message id
+- **`messageClientId`**: the temporary client id used for optimistic UI + matching `ACK`
+- **`senderId`**, **`senderDisplayName`**, **`content`**, **`messageType`**
+- **`status`**: `SENT` / `DELIVERED` / `READ`
+- **`newStatus`**: used for `STATUS_UPDATE`
+- **`createdAt`**: ISO8601 timestamp string
+
+The app listens to these event `type`s:
+
+- **`CHAT` / `DELIVERY`**: add/update a message in the UI
+- **`ACK`**: confirms a previously sent message (matches by `messageClientId`)
+- **`STATUS_UPDATE`**: updates an existing message’s status (delivered/read)
+- **`PING`**: the client automatically replies with `PONG`
+- **`ERROR`**: error event from the server (currently ignored by the UI)
+
+### Keepalive + Reconnect
+
+- **Keepalive**: the client sends a `PING` every 25 seconds.
+- **Reconnect**: if the socket closes or errors and the user didn’t explicitly close it, the client waits ~2 seconds and calls `connect()` again.
+
 ## Development Notes
 
 - `main.dart` seeds a development access token on startup.
